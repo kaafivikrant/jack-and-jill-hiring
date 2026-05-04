@@ -1,0 +1,337 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  candidate
+  employer
+  admin
+  super_admin
+}
+
+enum MatchStatus {
+  suggested
+  contacted
+  screening
+  interview
+  offer
+  hired
+  rejected
+  withdrawn
+}
+
+enum JobStatus {
+  draft
+  published
+  paused
+  closed
+  filled
+}
+
+enum ConversationState {
+  greeting
+  intake
+  screening
+  matching
+  negotiation
+  scheduling
+  closed
+}
+
+enum RemotePreference {
+  remote
+  hybrid
+  onsite
+  flexible
+}
+
+enum WorkAuthorizationStatus {
+  citizen
+  permanent_resident
+  work_visa
+  sponsorship_required
+}
+
+model User {
+  id        String   @id @default(uuid())
+  email     String   @unique
+  emailHash String   @unique @map("email_hash")
+  password  String?
+  role      UserRole @default(candidate)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
+
+  candidate Candidate?
+  employer  Employer?
+
+  @@map("users")
+}
+
+model Candidate {
+  id                 String              @id @default(uuid())
+  userId             String              @unique @map("user_id")
+  user               User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  headline           String?
+  summary            String?
+  remotePreference   RemotePreference?   @map("remote_preference")
+  profileCompleteness Int                @default(0) @map("profile_completeness")
+  salaryMin          Int?                @map("salary_min")
+  salaryMax          Int?                @map("salary_max")
+  salaryCurrency     String?             @map("salary_currency")
+  salaryPeriod       String?             @map("salary_period")
+  equityPreference   String?             @map("equity_preference")
+  lastActiveAt       DateTime?           @map("last_active_at")
+  createdAt          DateTime            @default(now()) @map("created_at")
+  updatedAt          DateTime            @default(now()) @updatedAt @map("updated_at")
+
+  skills      CandidateSkill[]
+  experiences Experience[]
+  matches     Match[]
+  conversations Conversation[]
+  evidencePackets EvidencePacket[]
+
+  @@index([profileCompleteness])
+  @@map("candidates")
+}
+
+model Skill {
+  id       String @id @default(uuid())
+  name     String @unique
+  category String
+  aliases  String[]
+
+  candidateSkills CandidateSkill[]
+  jobRequirements JobRequirement[]
+
+  @@map("skills")
+}
+
+model CandidateSkill {
+  id              String    @id @default(uuid())
+  candidateId     String    @map("candidate_id")
+  candidate       Candidate @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+  skillId         String    @map("skill_id")
+  skill           Skill     @relation(fields: [skillId], references: [id], onDelete: Cascade)
+  proficiency     Int?
+  yearsExperience Int?      @map("years_experience")
+  lastUsed        DateTime? @map("last_used")
+
+  @@unique([candidateId, skillId])
+  @@map("candidate_skills")
+}
+
+model Experience {
+  id          String    @id @default(uuid())
+  candidateId String    @map("candidate_id")
+  candidate   Candidate @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+  company     String
+  title       String
+  startDate   DateTime  @map("start_date")
+  endDate     DateTime? @map("end_date")
+  current     Boolean   @default(false)
+  description String?
+  outcomes    String[]
+
+  @@map("experiences")
+}
+
+model Employer {
+  id             String @id @default(uuid())
+  userId         String @unique @map("user_id")
+  user           User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  companyName    String @map("company_name")
+  domain         String?
+  domainVerified Boolean @default(false) @map("domain_verified")
+  logoUrl        String? @map("logo_url")
+  size           String?
+  industry       String?
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  jobs           Job[]
+  teamMembers    TeamMember[]
+  subscriptions  Subscription[]
+
+  @@map("employers")
+}
+
+model TeamMember {
+  id         String   @id @default(uuid())
+  employerId String   @map("employer_id")
+  employer   Employer @relation(fields: [employerId], references: [id], onDelete: Cascade)
+  email      String
+  role       String
+  invitedAt  DateTime @default(now()) @map("invited_at")
+  joinedAt   DateTime? @map("joined_at")
+
+  @@map("team_members")
+}
+
+model Subscription {
+  id         String    @id @default(uuid())
+  employerId String    @map("employer_id")
+  employer   Employer  @relation(fields: [employerId], references: [id], onDelete: Cascade)
+  plan       String
+  status     String    @default("active")
+  startedAt  DateTime  @default(now()) @map("started_at")
+  expiresAt  DateTime? @map("expires_at")
+  stripeId   String?   @map("stripe_id")
+
+  @@map("subscriptions")
+}
+
+model Job {
+  id              String    @id @default(uuid())
+  employerId      String    @map("employer_id")
+  employer        Employer  @relation(fields: [employerId], references: [id], onDelete: Cascade)
+  atsId           String?   @map("ats_id")
+  title           String
+  description     String
+  department      String?
+  level           String?
+  salaryMin       Int?      @map("salary_min")
+  salaryMax       Int?      @map("salary_max")
+  salaryCurrency  String?   @map("salary_currency")
+  salaryPeriod    String?   @map("salary_period")
+  equityAvailable Boolean   @default(false) @map("equity_available")
+  locationType    String    @map("location_type")
+  status          JobStatus @default(draft)
+  publishedAt     DateTime? @map("published_at")
+  closedAt        DateTime? @map("closed_at")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  requirements JobRequirement[]
+  matches      Match[]
+
+  @@index([employerId])
+  @@index([status])
+  @@map("jobs")
+}
+
+model JobRequirement {
+  id               String   @id @default(uuid())
+  jobId            String   @map("job_id")
+  job              Job      @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  skillId          String?  @map("skill_id")
+  skill            Skill?   @relation(fields: [skillId], references: [id])
+  skillName        String   @map("skill_name")
+  required         Boolean  @default(true)
+  minProficiency   Int?     @map("min_proficiency")
+  minYears         Int?     @map("min_years")
+
+  @@map("job_requirements")
+}
+
+model Match {
+  id              String      @id @default(uuid())
+  candidateId     String      @map("candidate_id")
+  candidate       Candidate   @relation(fields: [candidateId], references: [id])
+  jobId           String      @map("job_id")
+  job             Job         @relation(fields: [jobId], references: [id])
+  status          MatchStatus @default(suggested)
+  overallScore    Int?        @map("overall_score")
+  matchAnalysis   Json?       @map("match_analysis")
+  negotiationState Json?      @map("negotiation_state")
+  escalatedTo     String?     @map("escalated_to")
+  escalationReason String?     @map("escalation_reason")
+  escalationSummary String?  @map("escalation_summary")
+  biasAudit       Json        @default("{}") @map("bias_audit")
+  createdAt       DateTime    @default(now()) @map("created_at")
+  updatedAt       DateTime    @default(now()) @updatedAt @map("updated_at")
+
+  @@unique([candidateId, jobId])
+  @@index([candidateId])
+  @@index([jobId])
+  @@index([overallScore])
+  @@map("matches")
+}
+
+model Conversation {
+  id            String             @id @default(uuid())
+  userId        String             @map("user_id")
+  candidate     Candidate          @relation(fields: [userId], references: [userId])
+  agent         String
+  channel       String
+  state         ConversationState  @default(greeting)
+  context       Json             @default("{}")
+  createdAt     DateTime           @default(now()) @map("created_at")
+  updatedAt     DateTime           @default(now()) @updatedAt @map("updated_at")
+
+  messages Message[]
+
+  @@index([userId])
+  @@map("conversations")
+}
+
+model Message {
+  id              String       @id @default(uuid())
+  conversationId  String       @map("conversation_id")
+  conversation    Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  role            String
+  content         String
+  metadata        Json?
+  createdAt       DateTime     @default(now()) @map("created_at")
+
+  @@index([conversationId])
+  @@map("messages")
+}
+
+model EvidencePacket {
+  id          String    @id @default(uuid())
+  candidateId String  @map("candidate_id")
+  candidate   Candidate @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+  data        Json
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  @@map("evidence_packets")
+}
+
+model AtsIntegration {
+  id              String    @id @default(uuid())
+  employerId      String    @map("employer_id")
+  provider        String
+  accessToken     String?   @map("access_token_encrypted")
+  refreshToken    String?   @map("refresh_token_encrypted")
+  webhookSecret   String?   @map("webhook_secret")
+  status          String    @default("active")
+  lastSyncAt      DateTime? @map("last_sync_at")
+  createdAt       DateTime  @default(now()) @map("created_at")
+
+  @@index([employerId])
+  @@map("ats_integrations")
+}
+
+model AuditLog {
+  id            String   @id @default(uuid())
+  actorType     String   @map("actor_type")
+  actorId       String?  @map("actor_id")
+  action        String
+  resourceType  String?  @map("resource_type")
+  resourceId    String?  @map("resource_id")
+  changes       Json?
+  ipAddress     String?  @map("ip_address")
+  userAgent     String?  @map("user_agent")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  @@index([actorType, action])
+  @@index([resourceType, resourceId])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+model BiasAuditLog {
+  id                          String   @id @default(uuid())
+  matchId                     String   @map("match_id")
+  identifiableAttributesStripped Boolean @default(false) @map("identifiable_attributes_stripped")
+  fieldsUsed                  String[] @map("fields_used")
+  decisionReasonCode          String?  @map("decision_reason_code")
+  rejectedReason              String?  @map("rejected_reason")
+  createdAt                   DateTime @default(now()) @map("created_at")
+
+  @@map("bias_audit_logs")
+}
